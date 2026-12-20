@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Informatiebord Richtpunt</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        html, body {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #ffffff;
+            font-family: 'Arial', sans-serif;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            padding: 2vw;
+        }
+
+        h1 {
+            font-size: 4vw;
+            margin: 0 0 1vh 0;
+            color: #333;
+            text-transform: uppercase;
+        }
+
+        h2 {
+            font-size: 2.5vw;
+            margin: 2vh 0 1vh 0;
+            color: #555;
+        }
+
+        #today-container {
+            flex: 0 0 auto;
+            margin-bottom: 2vh;
+        }
+
+        #upcoming-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        #upcoming-list {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        .event-today {
+            background-color: rgb(214, 173, 0);
+            color: white;
+            padding: 2.5vh 2vw;
+            margin-bottom: 1vh;
+            border: 0.4vw solid rgb(85, 85, 85);
+            border-radius: 1vw;
+            font-size: 3.5vw;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 2vw;
+        }
+
+        .upcoming-day-group {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .date-header {
+            font-size: 1.8vw;
+            font-weight: bold;
+            color: #444;
+            margin-top: 1vh;
+            text-transform: capitalize;
+        }
+
+        .event-upcoming {
+            background-color: rgb(85, 85, 85);
+            color: white;
+            padding: 1.5vh 2vw;
+            margin: 0.5vh 0;
+            border: 0.2vw solid rgb(85, 85, 85);
+            border-radius: 0.8vw;
+            font-size: 2vw;
+            display: flex;
+            gap: 2vw;
+        }
+
+        .time {
+            opacity: 0.9;
+            min-width: 15vw;
+            white-space: nowrap;
+        }
+
+        .no-events {
+            font-size: 1.5vw;
+            color: #999;
+            font-style: italic;
+        }
+
+        #status {
+            position: fixed;
+            right: 1vw;
+            bottom: 0.6vh;
+            font-size: 0.9vw;
+            color: #aaa;
+        }
+
+        #status.warn {
+            color: #c0392b;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="today-container">
+        <h1>Activiteiten van vandaag</h1>
+        <div id="today-events">Laden...</div>
+    </div>
+
+    <div id="upcoming-container">
+        <h2>Geplande activiteiten</h2>
+        <div id="upcoming-list">Laden...</div>
+    </div>
+
+    <div id="status"></div>
+
+<script>
+    var REFRESH_MS = 5 * 60 * 1000;       // events.json elke 5 minuten opnieuw lezen
+    var STALE_MS = 4 * 60 * 60 * 1000;    // waarschuwing als de agenda ouder is dan 4 uur
+
+    function esc(s) {
+        return String(s || '').replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    // "2026-03-16" of "2026-03-16T09:30" omzetten naar een lokale datum
+    function parseLocal(str, endOfDay) {
+        var m = String(str).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
+        if (!m) return new Date(NaN);
+        var y = +m[1], mo = +m[2] - 1, d = +m[3];
+        if (m[4] === undefined) {
+            return endOfDay ? new Date(y, mo, d, 23, 59, 59, 999) : new Date(y, mo, d);
+        }
+        return new Date(y, mo, d, +m[4], +m[5]);
+    }
+
+    function hhmm(date) {
+        return date.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    async function updateDashboard() {
+        var status = document.getElementById('status');
+        try {
+            var res = await fetch('events.json?t=' + Date.now(), { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            var data = await res.json();
+
+            var events = data.events.map(function (e) {
+                return {
+                    summary: e.summary,
+                    allDay: e.allDay,
+                    start: parseLocal(e.start, false),
+                    end: parseLocal(e.end, true)
+                };
+            });
+            render(events);
+
+            var generated = new Date(data.generated);
+            var age = Date.now() - generated.getTime();
+            if (age > STALE_MS) {
+                status.className = 'warn';
+                status.textContent = 'Let op: agenda laatst bijgewerkt op ' +
+                    generated.toLocaleDateString('nl-BE') + ' om ' + hhmm(generated);
+            } else {
+                status.className = '';
+                status.textContent = 'Agenda bijgewerkt om ' + hhmm(generated);
+            }
+        } catch (e) {
+            // Bestaande weergave blijven tonen als die er al is
+            var el = document.getElementById('today-events');
+            if (el.textContent.trim() === 'Laden...') el.textContent = 'Fout bij laden.';
+            status.className = 'warn';
+            status.textContent = 'Laden mislukt';
+        }
+    }
+
+    // Komt een item voor op deze dag? (ook meerdaagse items)
+    function occursOn(e, day) {
+        var dayStart = new Date(day); dayStart.setHours(0, 0, 0, 0);
+        var dayEnd = new Date(day);   dayEnd.setHours(23, 59, 59, 999);
+        return e.start <= dayEnd && e.end >= dayStart;
+    }
+
+    function render(events) {
+        var today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        // Vandaag
+        var todayEvents = events.filter(function (e) { return occursOn(e, today); });
+        document.getElementById('today-events').innerHTML = todayEvents.length > 0
+            ? todayEvents.map(function (e) {
+                return '<div class="event-today"><span>' + formatTime(e, today) + '</span> <span>' + esc(e.summary) + '</span></div>';
+            }).join('')
+            : '<div class="event-today" style="background: #eee; color: #666;">Geen activiteiten vandaag</div>';
+
+        // Komende 3 werkdagen
+        var upcomingHtml = '';
+        var day = new Date(today);
+        var count = 0;
+
+        while (count < 3) {
+            day.setDate(day.getDate() + 1);
+            if (day.getDay() !== 0 && day.getDay() !== 6) {
+                var current = new Date(day);
+                var dayEvents = events.filter(function (e) { return occursOn(e, current); });
+                var dateStr = current.toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long' });
+
+                upcomingHtml += '<div class="upcoming-day-group"><div class="date-header">' + dateStr + '</div>' +
+                    (dayEvents.length > 0
+                        ? dayEvents.map(function (e) {
+                            return '<div class="event-upcoming"><span class="time">' + formatTime(e, current) +
+                                '</span><span>' + esc(e.summary) + '</span></div>';
+                        }).join('')
+                        : '<div class="no-events">Geen geplande activiteiten</div>') +
+                    '</div>';
+                count++;
+            }
+        }
+        document.getElementById('upcoming-list').innerHTML = upcomingHtml;
+    }
+
+    function formatTime(e, day) {
+        if (e.allDay) return 'Hele dag';
+        var startsToday = isSameDay(e.start, day);
+        var endsToday = isSameDay(e.end, day);
+        if (!startsToday && !endsToday) return 'Hele dag';
+        if (!startsToday) return 't.e.m. ' + hhmm(e.end);
+        if (!endsToday) return 'Vanaf ' + hhmm(e.start);
+        return hhmm(e.start) + ' - ' + hhmm(e.end);
+    }
+
+    function isSameDay(d1, d2) {
+        return d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate();
+    }
+
+    updateDashboard();
+    setInterval(updateDashboard, REFRESH_MS);
+</script>
+</body>
+</html>
